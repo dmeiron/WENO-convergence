@@ -14,12 +14,35 @@ Run:
 """
 from __future__ import annotations
 
+# ruff: noqa: E702
+# Pyright/Pylance: NumPy and SciPy stubs are incomplete in many environments.
+# Keep strict checks for real attribute/type errors, but silence unknown-type noise
+# from third-party numerical libraries in this standalone script.
+# pyright: reportMissingTypeStubs=false, reportUnknownVariableType=false, reportUnknownParameterType=false
+# pyright: reportMissingParameterType=false, reportUnknownMemberType=false, reportUnknownArgumentType=false
+# pyright: reportArgumentType=false, reportConstantRedefinition=false, reportUnusedVariable=false
+# pyright: reportUnnecessaryCast=false
+
 import argparse
-from typing import Callable
+from typing import Callable, cast
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.axes import Axes
-from scipy.optimize import brentq
+from matplotlib.figure import Figure
+from scipy.optimize import brentq as _scipy_brentq
+
+
+def brentq_float(f: Callable[[float], float], a: float, b: float) -> float:
+    """Typed scalar wrapper around scipy.optimize.brentq.
+
+    SciPy's stubs allow a tuple return when full_output=True.  We never pass
+    full_output=True, but this wrapper defensively handles that shape so Pylance
+    does not propagate the untyped union through the rest of the code.
+    """
+    root_obj = _scipy_brentq(f, a, b)
+    if isinstance(root_obj, tuple):
+        root_obj = root_obj[0]
+    return float(root_obj)  # type: ignore[arg-type]
 
 class Quasi1DEulerHLLC:
     """
@@ -1249,7 +1272,7 @@ def _isentropic_supersonic_rho(x: float) -> float:
     idx = np.where(vals[:-1] * vals[1:] < 0.0)[0]
     if idx.size == 0:
         raise RuntimeError(f"No supersonic root at x={x:.6g}")
-    return float(brentq(f, float(rs[idx[0]]), float(rs[idx[0] + 1])))
+    return brentq_float(f, float(rs[idx[0]]), float(rs[idx[0] + 1]))
 
 
 # Post-shock constants for a normal shock at x=5.
@@ -1273,7 +1296,7 @@ def _isentropic_subsonic_postshock_rho(x: float) -> float:
         p = _s2 * rho**GAMMA
         return GAMMA / GM1 * p / rho + 0.5 * u**2 - _H2
 
-    return float(brentq(f, 0.35, 2.5))
+    return brentq_float(f, 0.35, 2.5)
 
 
 def exact_solution_shocked(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -1457,7 +1480,8 @@ def plot_study(data: list[dict[str, np.ndarray | float | int]], save: str | None
     assert isinstance(xfine, np.ndarray)
     rho_ex_f, _, p_ex_f, _ = exact_solution_shocked(xfine)
 
-    fig, axes = plt.subplots(2, 2, figsize=(13, 10))
+    fig_raw, axes = plt.subplots(2, 2, figsize=(13, 10))
+    fig = cast(Figure, fig_raw)
     fig.suptitle("WENO5 grid refinement — quasi-1D nozzle  (shock at x = 5)", fontsize=14)
 
     region_defs: list[tuple[str, str, Callable[[np.ndarray], np.ndarray], str]] = [
